@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Appzillon Console Helper</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <main class="panel-shell">
+      <header class="panel-header">
+        <div class="panel-brand">
+          <img class="panel-logo" src="appzillon_console.png" alt="Appzillon Console Helper logo" />
+          <div>
+            <p class="panel-eyebrow">Extension Panel</p>
+            <h1>Appzillon Console Helper</h1>
+            <p id="panel-status" class="panel-status">Waiting for active tab</p>
+          </div>
+        </div>
+        <div class="panel-actions">
+          <button id="panel-overlay" type="button">Hide Overlay</button>
+          <button id="panel-copy" type="button">Copy</button>
+          <button id="panel-clear" type="button">Clear</button>
+        </div>
+      </header>
+
+      <section class="panel-meta">
+        <div>
+          <span class="meta-label">Active Tab</span>
+          <p id="panel-tab-title" class="meta-value">Loading...</p>
+        </div>
+        <div class="meta-right">
+          <span id="panel-count" class="panel-count">0 logs</span>
+        </div>
+      </section>
+
+      <section class="panel-toolbar">
+        <label class="panel-search">
+          <input
+            id="panel-search"
+            type="search"
+            placeholder="Filter side panel logs"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+        </label>
+      </section>
+
+      <section id="panel-logs" class="panel-logs" aria-live="polite">
+        <div class="panel-empty">Logs from the active Appzillon tab will appear here.</div>
+      </section>
+    </main>
+
+    <script src="sidepanel.js"></script>
+  </body>
+</html>

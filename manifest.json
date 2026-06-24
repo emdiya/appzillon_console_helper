@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "Appzillon Console Helper",
+  "version": "1.0.0",
+  "description": "Debug helper for Appzillon",
+  "permissions": ["sidePanel", "tabs"],
+  "icons": {
+    "16": "appzillon_console.png",
+    "32": "appzillon_console.png",
+    "48": "appzillon_console.png",
+    "128": "appzillon_console.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Appzillon Console Helper",
+    "default_icon": {
+      "16": "appzillon_console.png",
+      "32": "appzillon_console.png",
+      "48": "appzillon_console.png",
+      "128": "appzillon_console.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "css": ["panel.css"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["page-bridge.js", "appzillon_console.png"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}
