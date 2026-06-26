@@ -9,6 +9,12 @@
   --panel-info: #38bdf8;
   --panel-warn: #f59e0b;
   --panel-error: #f87171;
+  --panel-json-key: #93c5fd;
+  --panel-json-string: #86efac;
+  --panel-json-number: #fca5a5;
+  --panel-json-boolean: #fcd34d;
+  --panel-json-null: #c4b5fd;
+  --panel-json-punctuation: #94a3b8;
 }
 
 * {
@@ -33,7 +39,8 @@ body {
 
 .panel-header,
 .panel-meta,
-.panel-toolbar {
+.panel-toolbar,
+.panel-filters {
   padding: 16px;
   border-bottom: 1px solid var(--panel-border);
 }
@@ -94,7 +101,8 @@ body {
 }
 
 .panel-actions button,
-.panel-log-copy {
+.panel-log-copy,
+.panel-chip {
   border: 1px solid var(--panel-border);
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.82);
@@ -150,6 +158,25 @@ body {
   color: var(--panel-muted);
 }
 
+.panel-filters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: rgba(15, 23, 42, 0.34);
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.panel-chip {
+  color: var(--panel-muted);
+}
+
+.panel-chip.is-active {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #d9f3ff;
+}
+
 .panel-logs {
   flex: 1;
   padding: 16px;
@@ -201,9 +228,64 @@ body {
   letter-spacing: 0.08em;
 }
 
+.panel-log-meta-start {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.panel-log-select {
+  accent-color: var(--panel-info);
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.panel-log.is-selected {
+  border-color: rgba(56, 189, 248, 0.4);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.18);
+}
+
 .panel-log-message {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
   font: 12px/1.45 "IBM Plex Mono", "SFMono-Regular", monospace;
+}
+
+.panel-log-text,
+.panel-log-json {
+  display: block;
+}
+
+.panel-log-json {
+  padding: 8px 10px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.58);
+}
+
+.panel-json-key {
+  color: var(--panel-json-key);
+}
+
+.panel-json-string {
+  color: var(--panel-json-string);
+}
+
+.panel-json-number {
+  color: var(--panel-json-number);
+}
+
+.panel-json-boolean {
+  color: var(--panel-json-boolean);
+}
+
+.panel-json-null {
+  color: var(--panel-json-null);
+}
+
+.panel-json-punctuation {
+  color: var(--panel-json-punctuation);
 }

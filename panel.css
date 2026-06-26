@@ -10,6 +10,12 @@
   --appz-info: #38bdf8;
   --appz-warn: #f59e0b;
   --appz-error: #f87171;
+  --appz-json-key: #93c5fd;
+  --appz-json-string: #86efac;
+  --appz-json-number: #fca5a5;
+  --appz-json-boolean: #fcd34d;
+  --appz-json-null: #c4b5fd;
+  --appz-json-punctuation: #94a3b8;
   --appz-shadow: 0 22px 60px rgba(2, 6, 23, 0.45);
 }
 
@@ -373,6 +379,25 @@ body.appz-dragging .appz-title {
   letter-spacing: 0.08em;
 }
 
+.appz-log-meta-start {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.appz-log-select {
+  accent-color: var(--appz-info);
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.appz-log.is-selected {
+  border-color: rgba(56, 189, 248, 0.4);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.18);
+}
+
 .appz-copy-button {
   flex-shrink: 0;
   border: 1px solid rgba(148, 163, 184, 0.22);
@@ -395,6 +420,42 @@ body.appz-dragging .appz-title {
   white-space: pre-wrap;
   word-break: break-word;
   font: 12px/1.45 "IBM Plex Mono", "SFMono-Regular", monospace;
+}
+
+.appz-log-text,
+.appz-log-json {
+  display: block;
+}
+
+.appz-log-json {
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.58);
+}
+
+.appz-json-key {
+  color: var(--appz-json-key);
+}
+
+.appz-json-string {
+  color: var(--appz-json-string);
+}
+
+.appz-json-number {
+  color: var(--appz-json-number);
+}
+
+.appz-json-boolean {
+  color: var(--appz-json-boolean);
+}
+
+.appz-json-null {
+  color: var(--appz-json-null);
+}
+
+.appz-json-punctuation {
+  color: var(--appz-json-punctuation);
 }
 
 @container (max-width: 560px) {

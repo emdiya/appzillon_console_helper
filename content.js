@@ -5,6 +5,7 @@ const MAX_ENTRIES = 250;
 const LOGO_URL = chrome.runtime.getURL("appzillon_console.png");
 
 const entries = [];
+const selectedEntryIds = new Set();
 const activeFilters = {
   source: "all",
   level: "all",
@@ -18,6 +19,7 @@ let dragState = null;
 let panelSnapshot = null;
 let isMinimized = false;
 let overlayEnabled = true;
+let nextEntryId = 1;
 
 function postToExtension(message) {
   if (typeof chrome === "undefined" || !chrome.runtime || !chrome.runtime.sendMessage) {
@@ -27,17 +29,33 @@ function postToExtension(message) {
   chrome.runtime.sendMessage(message).catch(() => {});
 }
 
-function formatValue(value) {
+function safeClone(value) {
+  if (value === null || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+
   if (typeof value === "string") {
     return value;
   }
 
-  if (value instanceof Error) {
-    return value.stack || value.message;
-  }
-
   if (typeof value === "undefined") {
     return "undefined";
+  }
+
+  if (typeof value === "bigint") {
+    return `${value.toString()}n`;
+  }
+
+  if (typeof value === "function") {
+    return `[Function ${value.name || "anonymous"}]`;
+  }
+
+  if (value instanceof Error) {
+    return {
+      name: value.name,
+      message: value.message,
+      stack: value.stack || null,
+    };
   }
 
   if (typeof Element !== "undefined" && value instanceof Element) {
@@ -45,16 +63,11 @@ function formatValue(value) {
     return `<${value.tagName.toLowerCase()}${idPart}>`;
   }
 
-  if (typeof value === "function") {
-    return `[Function ${value.name || "anonymous"}]`;
-  }
-
   try {
     const seen = new WeakSet();
 
-    return JSON.stringify(
-      value,
-      (key, currentValue) => {
+    return JSON.parse(
+      JSON.stringify(value, (key, currentValue) => {
         if (typeof currentValue === "bigint") {
           return `${currentValue.toString()}n`;
         }
@@ -80,12 +93,231 @@ function formatValue(value) {
         }
 
         return currentValue;
-      },
-      2
+      })
     );
   } catch {
     return String(value);
   }
+}
+
+function normalizeArg(value) {
+  if (value && typeof value === "object" && typeof value.kind === "string") {
+    return value;
+  }
+
+  if (typeof value === "string") {
+    return {
+      kind: "text",
+      text: value,
+    };
+  }
+
+  if (
+    value === null ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return {
+      kind: "json",
+      value,
+    };
+  }
+
+  if (typeof value === "undefined") {
+    return {
+      kind: "text",
+      text: "undefined",
+    };
+  }
+
+  if (typeof value === "bigint") {
+    return {
+      kind: "text",
+      text: `${value.toString()}n`,
+    };
+  }
+
+  if (typeof value === "function") {
+    return {
+      kind: "text",
+      text: `[Function ${value.name || "anonymous"}]`,
+    };
+  }
+
+  return {
+    kind: "json",
+    value: safeClone(value),
+  };
+}
+
+function stringifyArg(part) {
+  if (!part || typeof part !== "object") {
+    return String(part);
+  }
+
+  if (part.kind === "json") {
+    try {
+      return JSON.stringify(part.value, null, 2);
+    } catch {
+      return String(part.value);
+    }
+  }
+
+  return typeof part.text === "string" ? part.text : String(part.text);
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
+function highlightJson(value) {
+  const jsonText = escapeHtml(JSON.stringify(value, null, 2));
+  return jsonText.replace(
+    /("(?:\\u[\da-fA-F]{4}|\\[^u]|[^\\"])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+\-]?\d+)?/g,
+    (match, stringToken, keySuffix, literalToken) => {
+      if (stringToken && keySuffix) {
+        return `<span class="appz-json-key">${stringToken}</span><span class="appz-json-punctuation">:</span>`;
+      }
+
+      if (stringToken) {
+        return `<span class="appz-json-string">${stringToken}</span>`;
+      }
+
+      if (literalToken === "true" || literalToken === "false") {
+        return `<span class="appz-json-boolean">${match}</span>`;
+      }
+
+      if (literalToken === "null") {
+        return `<span class="appz-json-null">${match}</span>`;
+      }
+
+      return `<span class="appz-json-number">${match}</span>`;
+    }
+  );
+}
+
+function renderEntryParts(container, entry) {
+  const parts = Array.isArray(entry.parts) ? entry.parts : [];
+
+  if (!parts.length) {
+    container.textContent = entry.message;
+    return;
+  }
+
+  parts.forEach((part, index) => {
+    if (part.kind === "json") {
+      const block = document.createElement("code");
+      block.className = "appz-log-json";
+      block.innerHTML = highlightJson(part.value);
+      container.appendChild(block);
+    } else {
+      const textNode = document.createElement("span");
+      textNode.className = "appz-log-text";
+      textNode.textContent =
+        typeof part.text === "string" ? part.text : String(part.text);
+      container.appendChild(textNode);
+    }
+
+    if (index < parts.length - 1) {
+      container.appendChild(document.createTextNode("\n"));
+    }
+  });
+}
+
+function getEntryHeadline(entry) {
+  if (entry.label) {
+    return entry.label;
+  }
+
+  return `${entry.source.toUpperCase()} • ${entry.type.toUpperCase()}`;
+}
+
+function isFunctionEntry(entry) {
+  if (!entry || typeof entry !== "object") {
+    return false;
+  }
+
+  if (entry.source === "appz") {
+    return true;
+  }
+
+  const label = typeof entry.label === "string" ? entry.label : "";
+  if (label.includes("Function Call")) {
+    return true;
+  }
+
+  const message = typeof entry.message === "string" ? entry.message : "";
+  if (
+    message.includes("APPZ FUNCTION CALL") ||
+    message.includes("APPZ FUNCTION REGISTERED") ||
+    message.includes("function=apz.app")
+  ) {
+    return true;
+  }
+
+  const parts = Array.isArray(entry.parts) ? entry.parts : [];
+  return parts.some((part) => {
+    if (!part || part.kind !== "text" || typeof part.text !== "string") {
+      return false;
+    }
+
+    return (
+      part.text === "APPZ FUNCTION CALL" ||
+      part.text === "APPZ FUNCTION REGISTERED" ||
+      part.text.startsWith("function=apz.app")
+    );
+  });
+}
+
+function matchesSourceFilter(entry) {
+  if (activeFilters.source === "all") {
+    return true;
+  }
+
+  if (activeFilters.source === "appz") {
+    return isFunctionEntry(entry);
+  }
+
+  return entry.source === activeFilters.source;
+}
+
+function getFunctionPathFromParts(parts) {
+  const functionPart = parts.find(
+    (part) =>
+      part &&
+      part.kind === "text" &&
+      typeof part.text === "string" &&
+      part.text.startsWith("function=")
+  );
+
+  return functionPart ? functionPart.text.slice("function=".length) : "";
+}
+
+function buildEntryMetadata(type, parts, source) {
+  if (source !== "appz") {
+    return {
+      label: "",
+    };
+  }
+
+  const functionPath = getFunctionPathFromParts(parts);
+  const shortName = functionPath.split(".").filter(Boolean).pop() || "function";
+  const eventName = parts.find(
+    (part) => part && part.kind === "text" && typeof part.text === "string"
+  )?.text;
+
+  if (eventName === "APPZ FUNCTION REGISTERED") {
+    return {
+      label: `Function Registered • ${shortName}`,
+    };
+  }
+
+  return {
+    label: `Function Call • ${shortName}`,
+  };
 }
 
 function getTimeLabel() {
@@ -145,9 +377,10 @@ function updateStatusUi() {
 
 function filterEntries(query) {
   return entries.filter((entry) => {
-    const matchQuery = entry.message.toLowerCase().includes(query);
-    const matchSource =
-      activeFilters.source === "all" || entry.source === activeFilters.source;
+    const matchQuery =
+      entry.message.toLowerCase().includes(query) ||
+      getEntryHeadline(entry).toLowerCase().includes(query);
+    const matchSource = matchesSourceFilter(entry);
     const matchLevel =
       activeFilters.level === "all" || entry.type === activeFilters.level;
 
@@ -159,6 +392,10 @@ function getFilteredEntries() {
   const { searchInput } = getCurrentUi();
   const query = searchInput ? searchInput.value.trim().toLowerCase() : "";
   return filterEntries(query);
+}
+
+function getSelectedEntries() {
+  return getFilteredEntries().filter((entry) => selectedEntryIds.has(entry.id));
 }
 
 async function copyTextToClipboard(text) {
@@ -179,12 +416,87 @@ async function copyTextToClipboard(text) {
   }
 }
 
+function buildCopyPayload(entry) {
+  return buildJsonPayload(entry) || buildEntryText(entry);
+}
+
 function buildEntryText(entry) {
   return `[${entry.time}] [${entry.source.toUpperCase()}] [${entry.type.toUpperCase()}]\n${entry.message}`;
 }
 
+function parseNestedJsonStrings(value, seen = new WeakSet()) {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        return parseNestedJsonStrings(JSON.parse(trimmed), seen);
+      } catch {
+        return value;
+      }
+    }
+
+    return value;
+  }
+
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+
+  if (seen.has(value)) {
+    return value;
+  }
+
+  seen.add(value);
+
+  if (Array.isArray(value)) {
+    return value.map((item) => parseNestedJsonStrings(item, seen));
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, currentValue]) => [
+      key,
+      parseNestedJsonStrings(currentValue, seen),
+    ])
+  );
+}
+
+function buildStructuredCopyValue(entry) {
+  const parts = Array.isArray(entry.parts) ? entry.parts : [];
+  const hasJsonPart = parts.some((part) => part && part.kind === "json");
+
+  if (!hasJsonPart) {
+    return null;
+  }
+
+  return {
+    label: getEntryHeadline(entry),
+    time: entry.time,
+    source: entry.source,
+    level: entry.type,
+    functionPath: getFunctionPathFromParts(parts) || null,
+    parts: parts.map((part) =>
+      part.kind === "json"
+        ? { kind: "json", value: parseNestedJsonStrings(part.value) }
+        : { kind: "text", text: typeof part.text === "string" ? part.text : String(part.text) }
+    ),
+  };
+}
+
+function buildJsonPayload(entry) {
+  const structuredValue = buildStructuredCopyValue(entry);
+  if (!structuredValue) {
+    return "";
+  }
+
+  return JSON.stringify(structuredValue, null, 2);
+}
+
 async function copyEntry(entry, button) {
-  const copied = await copyTextToClipboard(buildEntryText(entry));
+  const payload = buildCopyPayload(entry);
+  const copied = await copyTextToClipboard(payload);
   const originalText = button.textContent;
   button.textContent = copied ? "Copied" : "Failed";
 
@@ -196,7 +508,9 @@ async function copyEntry(entry, button) {
 async function copyVisibleLogs(button) {
   const filteredEntries = getFilteredEntries();
   const payload = filteredEntries.length
-    ? filteredEntries.map(buildEntryText).join("\n\n")
+    ? filteredEntries
+        .map((entry) => buildCopyPayload(entry))
+        .join("\n\n")
     : "No logs available.";
   const copied = await copyTextToClipboard(payload);
   const originalText = button.textContent;
@@ -205,6 +519,28 @@ async function copyVisibleLogs(button) {
   window.setTimeout(() => {
     button.textContent = originalText;
   }, 1200);
+}
+
+async function copySelectedLogs(button) {
+  const selectedEntries = getSelectedEntries();
+  const payload = selectedEntries.length
+    ? selectedEntries.map((entry) => buildCopyPayload(entry)).join("\n\n")
+    : "No selected logs.";
+  const copied = await copyTextToClipboard(payload);
+  const originalText = button.textContent;
+  button.textContent = copied ? "Copied" : "Failed";
+
+  window.setTimeout(() => {
+    button.textContent = originalText;
+  }, 1200);
+}
+
+function toggleEntrySelection(entryId, selected) {
+  if (selected) {
+    selectedEntryIds.add(entryId);
+  } else {
+    selectedEntryIds.delete(entryId);
+  }
 }
 
 function renderLogs() {
@@ -233,12 +569,27 @@ function renderLogs() {
   filteredEntries.forEach((entry) => {
     const row = document.createElement("article");
     row.className = `appz-log appz-log-${entry.type}`;
+    row.classList.toggle("is-selected", selectedEntryIds.has(entry.id));
 
     const meta = document.createElement("div");
     meta.className = "appz-log-meta";
 
+    const metaStart = document.createElement("div");
+    metaStart.className = "appz-log-meta-start";
+
+    const selector = document.createElement("input");
+    selector.className = "appz-log-select";
+    selector.type = "checkbox";
+    selector.checked = selectedEntryIds.has(entry.id);
+    selector.setAttribute("aria-label", `Select ${getEntryHeadline(entry)}`);
+    selector.addEventListener("change", () => {
+      toggleEntrySelection(entry.id, selector.checked);
+      row.classList.toggle("is-selected", selector.checked);
+    });
+
     const metaText = document.createElement("span");
-    metaText.textContent = `${entry.source.toUpperCase()} • ${entry.type.toUpperCase()} • ${entry.time}`;
+    metaText.textContent = `${getEntryHeadline(entry)} • ${entry.time}`;
+    metaStart.append(selector, metaText);
 
     const copyButton = document.createElement("button");
     copyButton.className = "appz-copy-button";
@@ -246,11 +597,11 @@ function renderLogs() {
     copyButton.textContent = "Copy";
     copyButton.addEventListener("click", () => copyEntry(entry, copyButton));
 
-    meta.append(metaText, copyButton);
+    meta.append(metaStart, copyButton);
 
     const message = document.createElement("pre");
     message.className = "appz-log-message";
-    message.textContent = entry.message;
+    renderEntryParts(message, entry);
 
     row.append(meta, message);
     logs.append(row);
@@ -261,9 +612,14 @@ function renderLogs() {
 }
 
 function pushEntry(type, args, source = "content") {
+  const parts = args.map(normalizeArg);
+  const metadata = buildEntryMetadata(type, parts, source);
   const entry = {
+    id: `entry-${nextEntryId++}`,
     type,
-    message: args.map(formatValue).join(" "),
+    parts,
+    message: parts.map(stringifyArg).join("\n"),
+    label: metadata.label,
     source,
     time: getTimeLabel(),
   };
@@ -335,6 +691,7 @@ function listenToExtensionMessages() {
   chrome.runtime.onMessage.addListener((message) => {
     if (message.type === "appz:clearOverlayLogs") {
       entries.length = 0;
+      selectedEntryIds.clear();
       postToExtension({ type: "appz:clearEntries" });
       renderLogs();
       return false;
@@ -562,6 +919,7 @@ function buildPanel() {
         <div class="appz-actions">
           <button id="appz-maximize" type="button" aria-label="Expand panel to full window">Maximize</button>
           <button id="appz-copy-all" type="button" aria-label="Copy visible logs">Copy All</button>
+          <button id="appz-copy-selected" type="button" aria-label="Copy selected logs">Copy Selected</button>
           <button id="appz-clear" type="button" aria-label="Clear logs">Clear</button>
           <button id="appz-toggle" type="button" aria-label="Minimize panel">Minimize</button>
         </div>
@@ -588,6 +946,7 @@ function buildPanel() {
           <button class="appz-chip is-active" type="button" data-filter-group="source" data-filter-value="all" aria-pressed="true">All Sources</button>
           <button class="appz-chip" type="button" data-filter-group="source" data-filter-value="page" aria-pressed="false">Page</button>
           <button class="appz-chip" type="button" data-filter-group="source" data-filter-value="network" aria-pressed="false">API</button>
+          <button class="appz-chip" type="button" data-filter-group="source" data-filter-value="appz" aria-pressed="false">Functions</button>
           <button class="appz-chip" type="button" data-filter-group="source" data-filter-value="content" aria-pressed="false">Helper</button>
         </div>
         <div class="appz-chip-group">
@@ -618,6 +977,7 @@ function buildPanel() {
   const taskbar = document.getElementById("appz-taskbar");
   const maximizeButton = document.getElementById("appz-maximize");
   const copyAllButton = document.getElementById("appz-copy-all");
+  const copySelectedButton = document.getElementById("appz-copy-selected");
   const clearButton = document.getElementById("appz-clear");
   const toggleButton = document.getElementById("appz-toggle");
   const searchInput = document.getElementById("appz-search");
@@ -630,8 +990,13 @@ function buildPanel() {
     copyVisibleLogs(copyAllButton);
   });
 
+  copySelectedButton.addEventListener("click", () => {
+    copySelectedLogs(copySelectedButton);
+  });
+
   clearButton.addEventListener("click", () => {
     entries.length = 0;
+    selectedEntryIds.clear();
     postToExtension({ type: "appz:clearEntries" });
     renderLogs();
   });

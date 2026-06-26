@@ -20,6 +20,7 @@
         <div class="panel-actions">
           <button id="panel-overlay" type="button">Hide Overlay</button>
           <button id="panel-copy" type="button">Copy</button>
+          <button id="panel-copy-selected" type="button">Copy Selected</button>
           <button id="panel-clear" type="button">Clear</button>
         </div>
       </header>
@@ -46,6 +47,14 @@
             spellcheck="false"
           />
         </label>
+      </section>
+
+      <section class="panel-filters">
+        <button class="panel-chip is-active" type="button" data-filter-group="source" data-filter-value="all" aria-pressed="true">All</button>
+        <button class="panel-chip" type="button" data-filter-group="source" data-filter-value="page" aria-pressed="false">Page</button>
+        <button class="panel-chip" type="button" data-filter-group="source" data-filter-value="network" aria-pressed="false">API</button>
+        <button class="panel-chip" type="button" data-filter-group="source" data-filter-value="appz" aria-pressed="false">Functions</button>
+        <button class="panel-chip" type="button" data-filter-group="source" data-filter-value="content" aria-pressed="false">Helper</button>
       </section>
 
       <section id="panel-logs" class="panel-logs" aria-live="polite">

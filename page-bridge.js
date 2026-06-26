@@ -7,36 +7,65 @@
   root.dataset.appzConsoleBridge = "true";
   const eventName = "appz-console-helper:page-log";
   const maxPayloadLength = 4000;
+  const wrappedFunctions = new WeakSet();
+  const announcedFunctions = new WeakSet();
+  const visitedObjects = new WeakSet();
+  const observedObjects = new WeakSet();
+  const observedProperties = new WeakMap();
 
-  function serialize(value) {
-    if (typeof value === "string") {
+  function safeClone(value) {
+    if (value === null || typeof value === "number" || typeof value === "boolean") {
       return value;
     }
 
-    if (value instanceof Error) {
-      return value.stack || value.message;
+    if (typeof value === "string") {
+      return value;
     }
 
     if (typeof value === "undefined") {
       return "undefined";
     }
 
+    if (typeof value === "bigint") {
+      return `${value.toString()}n`;
+    }
+
     if (typeof value === "function") {
       return `[Function ${value.name || "anonymous"}]`;
+    }
+
+    if (value instanceof Error) {
+      return {
+        name: value.name,
+        message: value.message,
+        stack: value.stack || null,
+      };
+    }
+
+    if (typeof Element !== "undefined" && value instanceof Element) {
+      const idPart = value.id ? `#${value.id}` : "";
+      return `<${value.tagName.toLowerCase()}${idPart}>`;
     }
 
     try {
       const seen = new WeakSet();
 
-      return JSON.stringify(
-        value,
-        (key, currentValue) => {
+      return JSON.parse(
+        JSON.stringify(value, (key, currentValue) => {
           if (typeof currentValue === "bigint") {
             return `${currentValue.toString()}n`;
           }
 
           if (typeof currentValue === "function") {
             return `[Function ${currentValue.name || "anonymous"}]`;
+          }
+
+          if (
+            typeof Element !== "undefined" &&
+            currentValue instanceof Element
+          ) {
+            const idPart = currentValue.id ? `#${currentValue.id}` : "";
+            return `<${currentValue.tagName.toLowerCase()}${idPart}>`;
           }
 
           if (currentValue && typeof currentValue === "object") {
@@ -48,9 +77,20 @@
           }
 
           return currentValue;
-        },
-        2
+        })
       );
+    } catch {
+      return String(value);
+    }
+  }
+
+  function serialize(value) {
+    if (typeof value === "string") {
+      return value;
+    }
+
+    try {
+      return JSON.stringify(safeClone(value), null, 2);
     } catch {
       return String(value);
     }
@@ -63,6 +103,52 @@
     }
 
     return `${text.slice(0, maxPayloadLength)}... [truncated]`;
+  }
+
+  function normalizeArg(value) {
+    if (typeof value === "string") {
+      return {
+        kind: "text",
+        text: value,
+      };
+    }
+
+    if (
+      value === null ||
+      typeof value === "number" ||
+      typeof value === "boolean"
+    ) {
+      return {
+        kind: "json",
+        value,
+      };
+    }
+
+    if (typeof value === "undefined") {
+      return {
+        kind: "text",
+        text: "undefined",
+      };
+    }
+
+    if (typeof value === "bigint") {
+      return {
+        kind: "text",
+        text: `${value.toString()}n`,
+      };
+    }
+
+    if (typeof value === "function") {
+      return {
+        kind: "text",
+        text: `[Function ${value.name || "anonymous"}]`,
+      };
+    }
+
+    return {
+      kind: "json",
+      value: safeClone(value),
+    };
   }
 
   function getFeatureName() {
@@ -83,7 +169,7 @@
       new CustomEvent(eventName, {
         detail: {
           type,
-          args: Array.from(args, serialize),
+          args: Array.from(args, normalizeArg),
           source,
         },
       })
@@ -256,13 +342,297 @@
     return originalSend.call(this, body);
   };
 
+  function wrapAppzFunction(target, key, fn, path) {
+    if (wrappedFunctions.has(fn)) {
+      return;
+    }
+
+    if (!announcedFunctions.has(fn)) {
+      emit(
+        "info",
+        [
+          "APPZ FUNCTION REGISTERED",
+          `function=${path}`,
+        ],
+        "appz"
+      );
+      announcedFunctions.add(fn);
+    }
+
+    const wrapped = function(...args) {
+      const argPayload =
+        args.length === 1
+          ? { argument: args[0] }
+          : {
+              arguments: args,
+            };
+
+      emit(
+        "info",
+        [
+          "APPZ FUNCTION CALL",
+          `function=${path}`,
+          argPayload,
+        ],
+        "appz"
+      );
+
+      return fn.apply(this, args);
+    };
+
+    wrappedFunctions.add(fn);
+    wrappedFunctions.add(wrapped);
+
+    try {
+      target[key] = wrapped;
+    } catch {
+      return;
+    }
+  }
+
+  function getObservedPropertySet(target) {
+    if (!observedProperties.has(target)) {
+      observedProperties.set(target, new Set());
+    }
+
+    return observedProperties.get(target);
+  }
+
+  function isObjectLike(value) {
+    return value !== null && (typeof value === "object" || typeof value === "function");
+  }
+
+  function shouldObservePrototype(prototype) {
+    return Boolean(
+      prototype &&
+      prototype !== Object.prototype &&
+      prototype !== Function.prototype &&
+      prototype !== Array.prototype &&
+      prototype !== RegExp.prototype &&
+      prototype !== Date.prototype
+    );
+  }
+
+  function observeProperty(target, key, path) {
+    if (!isObjectLike(target)) {
+      return;
+    }
+
+    const propertySet = getObservedPropertySet(target);
+    if (propertySet.has(key)) {
+      return;
+    }
+
+    propertySet.add(key);
+
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(target, key);
+    } catch {
+      return;
+    }
+
+    if (!descriptor) {
+      return;
+    }
+
+    if ("value" in descriptor) {
+      let currentValue = descriptor.value;
+      observeAppzTree(currentValue, path);
+
+      if (typeof currentValue === "function") {
+        wrapAppzFunction(target, key, currentValue, path);
+        currentValue = target[key];
+      }
+
+      if (!descriptor.configurable || descriptor.writable === false) {
+        return;
+      }
+
+      try {
+        Object.defineProperty(target, key, {
+          configurable: true,
+          enumerable: descriptor.enumerable,
+          get() {
+            return currentValue;
+          },
+          set(nextValue) {
+            currentValue = nextValue;
+
+            if (typeof nextValue === "function") {
+              wrapAppzFunction(target, key, nextValue, path);
+              currentValue = target[key];
+              observeAppzTree(currentValue, path);
+              return;
+            }
+
+            observeAppzTree(nextValue, path);
+          },
+        });
+      } catch {
+        return;
+      }
+
+      return;
+    }
+
+    try {
+      observeAppzTree(target[key], path);
+    } catch {
+      return;
+    }
+
+    if (!descriptor.configurable) {
+      return;
+    }
+
+    const originalGet = descriptor.get;
+    const originalSet = descriptor.set;
+
+    try {
+      Object.defineProperty(target, key, {
+        configurable: true,
+        enumerable: descriptor.enumerable,
+        get() {
+          const value = originalGet ? originalGet.call(this) : undefined;
+          observeAppzTree(value, path);
+          return value;
+        },
+        set(nextValue) {
+          if (originalSet) {
+            originalSet.call(this, nextValue);
+          }
+
+          const value = originalGet ? originalGet.call(this) : nextValue;
+          if (typeof value === "function") {
+            wrapAppzFunction(target, key, value, path);
+          }
+          observeAppzTree(value, path);
+        },
+      });
+    } catch {
+      return;
+    }
+  }
+
+  function observeOwnProperties(target, path) {
+    let keys;
+    try {
+      keys = Object.getOwnPropertyNames(target);
+    } catch {
+      return;
+    }
+
+    keys.forEach((key) => {
+      if (key === "length" || key === "name" || key === "arguments" || key === "caller") {
+        return;
+      }
+
+      observeProperty(target, key, `${path}.${key}`);
+    });
+  }
+
+  function observePrototype(target, path) {
+    if (!isObjectLike(target)) {
+      return;
+    }
+
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(target);
+    } catch {
+      return;
+    }
+
+    if (!shouldObservePrototype(prototype)) {
+      return;
+    }
+
+    observeAppzTree(prototype, `${path}.__proto__`);
+  }
+
+  function observeAppzTree(node, path) {
+    if (!isObjectLike(node) || visitedObjects.has(node)) {
+      return;
+    }
+
+    visitedObjects.add(node);
+    observeOwnProperties(node, path);
+    observePrototype(node, path);
+    visitedObjects.delete(node);
+  }
+
+  function markObservedObject(target) {
+    if (!isObjectLike(target) || observedObjects.has(target)) {
+      return false;
+    }
+
+    observedObjects.add(target);
+    return true;
+  }
+
+  function installPropertyHook(target, key, path) {
+    observeProperty(target, key, path);
+  }
+
+  function installApzHooks() {
+    let currentApz = window.apz;
+
+    try {
+      Object.defineProperty(window, "apz", {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return currentApz;
+        },
+        set(nextValue) {
+          currentApz = nextValue;
+          if (!isObjectLike(currentApz)) {
+            return;
+          }
+
+          installPropertyHook(currentApz, "app", "apz.app");
+          observeAppzTree(currentApz, "apz");
+        },
+      });
+    } catch {
+      return;
+    }
+
+    if (isObjectLike(currentApz)) {
+      installPropertyHook(currentApz, "app", "apz.app");
+      observeAppzTree(currentApz, "apz");
+    }
+  }
+
+  function startAppzFunctionWatcher() {
+    window.setInterval(() => {
+      if (!window.apz || !window.apz.app || typeof window.apz.app !== "object") {
+        return;
+      }
+
+      if (markObservedObject(window.apz)) {
+        installPropertyHook(window.apz, "app", "apz.app");
+      }
+
+      if (markObservedObject(window.apz.app)) {
+        observeAppzTree(window.apz.app, "apz.app");
+        return;
+      }
+
+      observeAppzTree(window.apz.app, "apz.app");
+    }, 500);
+  }
+
   window.addEventListener("error", (event) => {
     emit("error", [event.message, `${event.filename}:${event.lineno}`]);
   });
 
   window.addEventListener("unhandledrejection", (event) => {
-    emit("error", ["Unhandled promise rejection", serialize(event.reason)]);
+    emit("error", ["Unhandled promise rejection", event.reason]);
   });
 
+  installApzHooks();
+  startAppzFunctionWatcher();
   emit("info", ["Appzillon page bridge attached"]);
 })();
